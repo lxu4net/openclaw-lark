@@ -30,8 +30,12 @@ import { triggerOnboarding } from '../tools/onboarding-auth';
 import { setAccountEnabled, applyAccountConfig, deleteAccount, collectFeishuSecurityWarnings } from './config-adapter';
 import { larkLogger } from '../core/lark-logger';
 import { FEISHU_CONFIG_JSON_SCHEMA } from '../core/config-schema';
+import { createFeishuThreadBindingManager, type FeishuThreadBindingManager } from './thread-bindings.manager.js';
 
 const pluginLog = larkLogger('channel/plugin');
+
+// Track active thread binding managers for cleanup
+const THREAD_BINDING_MANAGERS = new Map<string, FeishuThreadBindingManager>();
 
 /** 状态轮询的探针结果缓存时长（10 分钟）。 */
 const PROBE_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -327,6 +331,14 @@ export const feishuPlugin: ChannelPlugin<LarkAccount> = {
       const port = account.config?.webhookPort ?? null;
       ctx.setStatus({ accountId: ctx.accountId, port });
       ctx.log?.info(`starting feishu[${ctx.accountId}] (mode: ${account.config?.connectionMode ?? 'websocket'})`);
+
+      // Create thread binding manager for this account
+      const threadBindingManager = createFeishuThreadBindingManager({
+        cfg: ctx.cfg,
+        accountId: ctx.accountId,
+      });
+      THREAD_BINDING_MANAGERS.set(ctx.accountId, threadBindingManager);
+
       return monitorFeishuProvider({
         config: ctx.cfg,
         runtime: ctx.runtime,
@@ -338,6 +350,14 @@ export const feishuPlugin: ChannelPlugin<LarkAccount> = {
     stopAccount: async (ctx) => {
       ctx.log?.info(`stopping feishu[${ctx.accountId}]`);
       LarkClient.clearCache(ctx.accountId);
+
+      // Stop thread binding manager
+      const manager = THREAD_BINDING_MANAGERS.get(ctx.accountId);
+      if (manager) {
+        manager.stop();
+        THREAD_BINDING_MANAGERS.delete(ctx.accountId);
+      }
+
       ctx.log?.info(`stopped feishu[${ctx.accountId}]`);
     },
   },
